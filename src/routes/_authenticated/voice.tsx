@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { authedFetch, streamChat } from "@/lib/mq/chat-client";
 import type { Part } from "@/lib/mq/types";
+import { recordingToWav } from "@/lib/mq/voice-audio";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/voice")({
@@ -194,8 +195,15 @@ function VoiceMode() {
         return setState("idle");
       }
       setState("thinking");
-      const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
       try {
+        const recording = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        let blob: Blob;
+        try {
+          blob = await recordingToWav(recording, ctx);
+        } catch {
+          throw new Error("The microphone recording couldn't be read. Please try again, or use another browser.");
+        }
+        if (session.current !== id) return;
         const response = await authedFetch("/api/voice/transcribe", { method: "POST", headers: { "content-type": blob.type }, body: blob });
         const data = (await response.json()) as { text?: string; error?: string };
         if (session.current !== id) return;

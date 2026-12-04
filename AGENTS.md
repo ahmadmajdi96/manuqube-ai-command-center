@@ -42,3 +42,4 @@ use the editor.
 - The assistant's display name lives in `src/components/mq/brand.tsx`; use `BrandMark` (the uploaded logo) as its avatar, never a generic icon. Why: the user chose the name and logo.
 - Dark is the default theme, set on `<html>` in `__root.tsx`; the saved choice is `localStorage["mq-theme"]`. Why: matches manuqube.com and avoids a flash on load.
 - Voice mode is microphone → `/api/voice/transcribe` → the chat agent (voice flag) → `/api/voice/speak` with the Eddie ElevenLabs voice; never fall back to device speech synthesis. Why: the user rejected robotic device voices.
+- Normalize microphone recordings to mono PCM WAV in `voice-audio.ts` before transcription. Why: browser-specific recording containers can be rejected by the speech service.
