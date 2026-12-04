@@ -33,8 +33,8 @@ export const actionSchema = z.discriminatedUnion("type", [
 ]);
 export type FactoryAction = z.infer<typeof actionSchema>;
 
-const must = <T>(res: { data: T | null; error: { message: string } | null }): T => {
-  if (res.error || res.data === null) throw new Error(res.error?.message ?? "No data returned");
+const must = <T>(res: { data: T; error: { message: string } | null }): NonNullable<T> => {
+  if (res.error || res.data == null) throw new Error(res.error?.message ?? "No data returned");
   return res.data;
 };
 

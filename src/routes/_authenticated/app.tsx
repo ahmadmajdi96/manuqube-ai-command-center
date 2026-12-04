@@ -66,8 +66,8 @@ function Workspace() {
     activeId.current = c;
     setMessages([]);
     setLive(null);
+    setLoading(false);
     if (!c) return;
-    let current = true;
     setLoading(true);
     void supabase
       .from("messages")
@@ -75,14 +75,12 @@ function Workspace() {
       .eq("conversation_id", c)
       .order("created_at")
       .then(({ data, error }) => {
-        if (!current) return;
+        // Ignore a load that finished after the person moved to another conversation.
+        if (activeId.current !== c) return;
         setLoading(false);
         if (error || !data) return void toast.error("That conversation couldn't be opened.");
         setMessages(data.map((m) => ({ id: m.id, role: m.role === "user" ? "user" : "assistant", parts: m.parts as Part[] })));
       });
-    return () => {
-      current = false;
-    };
   }, [c]);
 
   useEffect(() => {

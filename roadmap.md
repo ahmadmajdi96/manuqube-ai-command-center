@@ -8,6 +8,11 @@ Goal: make ManuQube Copilot ready to use (real AI, real accounts, saved conversa
 - [x] Saved conversation history in the sidebar (open, rename, delete)
 - [x] Approvals, Automations and Command library screens (currently "Soon")
 - [x] Real voice mode: microphone in, natural male voice out
-- [ ] Tests for the rules, browser check, commit
+- [x] Tests for the rules, browser check, commit
 
 Answered: factory data stays sample data; only invited people may sign in.
+
+Waiting on the user:
+- Invite the people who may sign in (More → Users → Add user); nobody has an account yet.
+- Real ManuQube API access, to replace the sample factory data.
+- Talking through a real microphone was not tested (only typed requests in voice mode).
