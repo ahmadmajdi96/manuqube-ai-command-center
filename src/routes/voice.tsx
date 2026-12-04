@@ -11,6 +11,10 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import listeningAudio from "@/assets/copilot-listening.mp3.asset.json";
+import confirmHoldAudio from "@/assets/copilot-confirm-hold.mp3.asset.json";
+import holdCompleteAudio from "@/assets/copilot-hold-complete.mp3.asset.json";
+import affectedOrdersAudio from "@/assets/copilot-affected-orders.mp3.asset.json";
 import { BrandLockup } from "@/components/mq/brand";
 import { ModuleChip } from "@/components/mq/module-chip";
 import { ThemeToggle } from "@/components/mq/theme-toggle";
@@ -40,27 +44,30 @@ export const Route = createFileRoute("/voice")({
   component: VoiceMode,
 });
 
-type Turn = { who: "you" | "copilot"; text: string; modules?: ModuleCode[] };
+type Turn = { who: "you" | "copilot"; text: string; audio?: string; modules?: ModuleCode[] };
 
-// A scripted sample conversation; Copilot's replies use the browser's speech voice.
+// Scripted replies recorded with ElevenLabs' licensed Eddie male assistant voice.
 const SCRIPT: Turn[] = [
-  { who: "copilot", text: "I'm listening. What do you need on the floor?" },
+  { who: "copilot", text: "I'm listening. What do you need on the floor?", audio: listeningAudio.url },
   { who: "you", text: "Line three just flagged a bad lot. Put LT-2084 on hold." },
   {
     who: "copilot",
     text: "Holding LT-2084 will block 480 kilos and pause work order 4417. Shall I go ahead?",
+    audio: confirmHoldAudio.url,
     modules: ["QMS", "WMS", "MES"],
   },
   { who: "you", text: "Yes, go ahead, and tell planning." },
   {
     who: "copilot",
     text: "Done. The lot is on hold and the planner has a new schedule proposal to review.",
+    audio: holdCompleteAudio.url,
     modules: ["QMS", "APS"],
   },
   { who: "you", text: "Which orders are affected?" },
   {
     who: "copilot",
     text: "Two: Hartmann, due Tuesday, and Bluefield Pumps, due Wednesday. I've flagged both.",
+    audio: affectedOrdersAudio.url,
     modules: ["OMS"],
   },
 ];
@@ -86,17 +93,15 @@ function VoiceMode() {
   const [muted, setMuted] = useState(false);
   const [captions, setCaptions] = useState(true);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
-  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const started = turn >= 0;
   const finished = turn >= SCRIPT.length;
   const current = started && !finished ? SCRIPT[turn] : undefined;
 
-  // Copilot's turns wait for speech to finish; pausing or muting restarts the current spoken line cleanly.
+  // Only the operator's scripted turns use timers; Copilot waits for its recording to end.
   useEffect(() => {
-    if (!current || paused) return;
-
-    if (current.who === "you") {
+    if (!current || current.who !== "you" || paused) return;
       const timer = window.setTimeout(
         () => {
           if (thinking) {
@@ -109,70 +114,59 @@ function VoiceMode() {
         thinking ? 1300 : 2600,
       );
       return () => window.clearTimeout(timer);
-    }
+  }, [current, paused, thinking]);
 
-    let advanceTimer: number | undefined;
-    const speechSupported = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
-
-    if (muted || !speechSupported) {
-      if (!muted)
-        setVoiceNote(
-          "This browser cannot play speech, so the conversation will continue as captions.",
-        );
-      const readingTime = Math.min(10000, Math.max(3200, current.text.split(/\s+/).length * 430));
-      advanceTimer = window.setTimeout(() => setTurn((value) => value + 1), readingTime);
-      return () => window.clearTimeout(advanceTimer);
-    }
-
+  useEffect(() => {
+    if (!current?.audio) return;
     let active = true;
-    const synth = window.speechSynthesis;
-    const utterance = new SpeechSynthesisUtterance(current.text);
-    const voice = synth.getVoices().find((item) => item.lang.toLowerCase().startsWith("en"));
-    if (voice) utterance.voice = voice;
-    utterance.lang = voice?.lang ?? "en-US";
-    utterance.rate = 1;
-    utterance.pitch = 1;
-    utterance.volume = 1;
-
-    utterance.onstart = () => {
+    const audio = new Audio(current.audio);
+    audio.preload = "auto";
+    audioRef.current = audio;
+    audio.onplaying = () => {
       if (active) setVoiceNote(null);
     };
-    utterance.onend = () => {
-      if (active) advanceTimer = window.setTimeout(() => setTurn((value) => value + 1), 550);
+    audio.onended = () => {
+      if (active) setTurn((value) => value + 1);
     };
-    utterance.onerror = (event) => {
-      if (!active || event.error === "canceled" || event.error === "interrupted") return;
-      setVoiceNote("Your browser blocked voice playback. Pause, then Resume to try again.");
-      const readingTime = Math.min(10000, Math.max(3200, current.text.split(/\s+/).length * 430));
-      advanceTimer = window.setTimeout(() => setTurn((value) => value + 1), readingTime);
-    };
-
-    utteranceRef.current = utterance;
-    synth.cancel();
-    synth.speak(utterance);
-
-    return () => {
-      active = false;
-      if (advanceTimer !== undefined) window.clearTimeout(advanceTimer);
-      if (utteranceRef.current === utterance) {
-        utteranceRef.current = null;
-        synth.cancel();
+    audio.onerror = () => {
+      if (active) {
+        setVoiceNote("The voice recording couldn't load. Pause, then Resume to try again.");
+        setPaused(true);
       }
     };
-  }, [current, paused, muted, thinking]);
-
-  // Never leave a spoken line playing after leaving voice mode.
-  useEffect(() => {
     return () => {
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      active = false;
+      audio.pause();
+      audio.onplaying = null;
+      audio.onended = null;
+      audio.onerror = null;
+      audio.removeAttribute("src");
+      audio.load();
+      if (audioRef.current === audio) audioRef.current = null;
     };
-  }, []);
+  }, [current]);
+
+  // Preserve the playhead on pause, and mute without interrupting the conversation.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = muted;
+    if (paused) {
+      audio.pause();
+      return;
+    }
+    let active = true;
+    if (audio.error) audio.load();
+    void audio.play().catch(() => {
+      if (active) {
+        setVoiceNote("Voice playback couldn't start. Tap Resume to try again.");
+        setPaused(true);
+      }
+    });
+    return () => { active = false; };
+  }, [current, paused, muted]);
 
   const start = () => {
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.resume();
-    }
     setVoiceNote(null);
     setThinking(false);
     setTurn(0);
@@ -320,7 +314,10 @@ function VoiceMode() {
             </Button>
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
-            Preview: scripted replies spoken by your browser. Your microphone is not used.
+            Eddie · Natural male voice · Powered by ElevenLabs
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Preview: recorded sample conversation. Your microphone is not used.
           </p>
         </section>
 

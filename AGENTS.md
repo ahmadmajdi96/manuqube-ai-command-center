@@ -35,3 +35,4 @@ use the editor.
 - Module identity (code, name, role, color) comes only from `src/lib/mq/modules.ts`, colored through the `--mod` CSS variable (`modStyle`) and the `bg-mod`/`border-mod` utilities. Why: one source keeps the nine module colors consistent in both themes.
 - The assistant's display name lives in `src/components/mq/brand.tsx`; use `BrandMark` (the uploaded logo) as its avatar, never a generic icon. Why: the user chose the name and logo.
 - Dark is the default theme, set on `<html>` in `__root.tsx`; the saved choice is `localStorage["mq-theme"]`. Why: matches manuqube.com and avoids a flash on load.
+- Prototype voice replies play pre-generated recordings through HTMLAudioElement, using project asset pointers; never fall back to device speech synthesis. Why: consistent natural speech without adding a runtime backend.
