@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- The app is a front-end-only prototype: assistant replies and the voice conversation are scripted in `src/lib/mq/demo.ts` and `src/routes/voice.tsx`. Why: the user wants to explore the vision before any backend exists; swap these for real calls later instead of adding parallel logic.
+- Module identity (code, name, role, color) comes only from `src/lib/mq/modules.ts`, colored through the `--mod` CSS variable (`modStyle`) and the `bg-mod`/`border-mod` utilities. Why: one source keeps the nine module colors consistent in both themes.
+- The assistant's display name lives in `src/components/mq/brand.tsx`; use `BrandMark` (the uploaded logo) as its avatar, never a generic icon. Why: the user chose the name and logo.
+- Dark is the default theme, set on `<html>` in `__root.tsx`; the saved choice is `localStorage["mq-theme"]`. Why: matches manuqube.com and avoids a flash on load.
