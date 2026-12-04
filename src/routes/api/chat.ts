@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { MODULE_CODES, textOf, type ChatEvent, type Part } from "@/lib/mq/types";
+import { MODULE_CODES, type ChatEvent, type Part } from "@/lib/mq/types";
 
 const bodySchema = z.object({
   conversationId: z.string().uuid().optional(),
@@ -10,24 +10,6 @@ const bodySchema = z.object({
   scope: z.array(z.enum(MODULE_CODES)).max(9),
   voice: z.boolean().optional(),
 });
-
-const describe = (parts: Part[]) =>
-  [
-    textOf(parts),
-    ...parts.map((p) =>
-      p.kind === "table"
-        ? `[Showed a table: ${p.title}]`
-        : p.kind === "options"
-          ? `[Asked: ${p.question} Options: ${p.options.join(" / ")}]`
-          : p.kind === "approval"
-            ? `[Proposed for approval (id ${p.id}): ${p.title}]`
-            : p.kind === "steps"
-              ? `[Showed steps: ${p.title}]`
-              : "",
-    ),
-  ]
-    .filter(Boolean)
-    .join("\n");
 
 export const Route = createFileRoute("/api/chat")({
   server: {
@@ -63,8 +45,8 @@ export const Route = createFileRoute("/api/chat")({
           .limit(24);
         const history = (rows ?? [])
           .reverse()
-          .map((r) => ({ role: r.role === "user" ? ("user" as const) : ("assistant" as const), text: describe(r.parts as Part[]) }))
-          .filter((m) => m.text);
+          .map((r) => ({ role: r.role === "user" ? ("user" as const) : ("assistant" as const), parts: r.parts as Part[] }))
+          .filter((m) => m.parts.length);
 
         await supabase.from("messages").insert({ conversation_id: convId, user_id: userId, role: "user", parts: [{ kind: "text", text: body.text }] });
 

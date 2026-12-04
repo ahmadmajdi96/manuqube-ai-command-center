@@ -1,10 +1,156 @@
-import { GatewayError, streamResponse } from "@lovable.dev/ai-gateway";
 import { z } from "zod";
 
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
 import { actionSchema, checkActions, decideApproval, factorySnapshot, type Db } from "./factory.server";
 import { MODULE_CODES, textOf, type ChatEvent, type Mode, type Part } from "./types";
+
+// Copilot's thinking runs on Novita AI (the user's own account, linked as the "Novita AI" connection).
+// Chosen for low cost while still handling tool calls; change the model here only.
+const NOVITA_MODEL = "qwen/qwen3.8-flash";
+const NOVITA_URL = "https://connector-gateway.lovable.dev/udc_novita_ai/v3/openai/chat/completions";
+
+class ModelError extends Error {
+  constructor(
+    readonly status: number,
+    detail: string,
+  ) {
+    super(`Novita request failed [${status}]: ${detail}`);
+  }
+}
+
+type ToolCall = { name: string; arguments: string };
+type ChatTurn =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string; tool_calls?: { id: string; type: "function"; function: ToolCall }[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+/**
+ * Earlier turns in the model's own format. Cards are replayed as the tool calls that made them,
+ * so the model keeps calling tools instead of describing cards in words.
+ */
+function replay(history: { role: "user" | "assistant"; parts: Part[] }[]): ChatTurn[] {
+  const turns: ChatTurn[] = [];
+  history.forEach((message, m) => {
+    const content = textOf(message.parts);
+    if (message.role === "user") {
+      if (content) turns.push({ role: "user", content });
+      return;
+    }
+    const cards = message.parts.flatMap((part, i): { id: string; name: string; args: unknown; result: string }[] => {
+      const id = `call_${m}_${i}`;
+      switch (part.kind) {
+        case "table":
+          return [{ id, name: "show_table", args: { title: part.title, columns: part.columns, rows: part.rows }, result: "Shown." }];
+        case "metrics":
+          return [{ id, name: "show_metrics", args: { items: part.items }, result: "Shown." }];
+        case "steps":
+          return [{ id, name: "show_steps", args: { title: part.title, steps: part.steps }, result: "Shown." }];
+        case "options":
+          return [{ id, name: "ask_options", args: { question: part.question, options: part.options }, result: "Asked. The person's choice follows." }];
+        case "approval":
+          return [
+            {
+              id,
+              name: "propose_changes",
+              args: { title: part.title, summary: part.summary, facts: part.facts },
+              result: `Approval ${part.id} created. Its current status is listed in the instructions.`,
+            },
+          ];
+        default:
+          return [];
+      }
+    });
+    if (!content && !cards.length) return;
+    turns.push({
+      role: "assistant",
+      content,
+      ...(cards.length ? { tool_calls: cards.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: JSON.stringify(c.args) } })) } : {}),
+    });
+    for (const c of cards) turns.push({ role: "tool", tool_call_id: c.id, content: c.result });
+  });
+  return turns;
+}
+
+/** One streamed Novita chat completion: text arrives through onText, tool calls are returned whole at the end. */
+async function streamModel(messages: ChatTurn[], tools: unknown[], onText: (delta: string) => void, forceTool?: string): Promise<ToolCall[]> {
+  const gatewayKey = process.env["LOVABLE_API_KEY"];
+  const novitaKey = process.env["UDC_NOVITA_AI_API_KEY"];
+  if (!gatewayKey || !novitaKey) throw new ModelError(500, "Novita AI is not connected to this project");
+
+  const request = () =>
+    fetch(NOVITA_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${gatewayKey}`, "X-Connection-Api-Key": novitaKey, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: NOVITA_MODEL,
+        stream: true,
+        enable_thinking: false,
+        messages,
+        ...(tools.length ? { tools } : {}),
+        ...(forceTool ? { tool_choice: { type: "function", function: { name: forceTool } } } : {}),
+      }),
+    });
+  let response = await request();
+  // "Couldn't reach Novita" happens before anything is generated, so one more try is safe.
+  if (response.status >= 502 && response.status <= 504) {
+    console.error(`[copilot] Novita unreachable [${response.status}], trying once more`);
+    await response.body?.cancel();
+    response = await request();
+  }
+  if (!response.ok || !response.body) throw new ModelError(response.status, (await response.text()).slice(0, 500));
+
+  const calls = new Map<number, ToolCall>();
+  const chunk = z.object({
+    error: z.object({ message: z.string().optional() }).optional(),
+    choices: z
+      .array(
+        z.object({
+          delta: z
+            .object({
+              content: z.string().nullish(),
+              tool_calls: z
+                .array(z.object({ index: z.number().default(0), function: z.object({ name: z.string().nullish(), arguments: z.string().nullish() }).optional() }))
+                .nullish(),
+            })
+            .optional(),
+        }),
+      )
+      .optional(),
+  });
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      let parsed;
+      try {
+        parsed = chunk.safeParse(JSON.parse(payload));
+      } catch {
+        continue;
+      }
+      if (!parsed.success) continue;
+      if (parsed.data.error) throw new ModelError(502, parsed.data.error.message ?? "stream error");
+      const delta = parsed.data.choices?.[0]?.delta;
+      if (delta?.content) onText(delta.content);
+      for (const call of delta?.tool_calls ?? []) {
+        const entry = calls.get(call.index) ?? { name: "", arguments: "" };
+        entry.name += call.function?.name ?? "";
+        entry.arguments += call.function?.arguments ?? "";
+        calls.set(call.index, entry);
+      }
+    }
+  }
+  return [...calls.values()].filter((c) => c.name);
+}
 
 const str = { type: "string" } as const;
 const obj = (properties: Record<string, unknown>) => ({
@@ -15,10 +161,7 @@ const obj = (properties: Record<string, unknown>) => ({
 });
 const tool = (name: string, description: string, properties: Record<string, unknown>) => ({
   type: "function" as const,
-  name,
-  description,
-  strict: true,
-  parameters: obj(properties),
+  function: { name, description, strict: true, parameters: obj(properties) },
 });
 
 const DISPLAY_TOOLS = [
@@ -86,7 +229,7 @@ export type AgentInput = {
   db: Db;
   userId: string;
   conversationId: string;
-  history: { role: "user" | "assistant"; text: string }[];
+  history: { role: "user" | "assistant"; parts: Part[] }[];
   text: string;
   mode: Mode;
   scope: string[];
@@ -95,7 +238,7 @@ export type AgentInput = {
 
 const MODE_RULE: Record<Mode, string> = {
   ask: "Mode ASK: answer questions only. You cannot propose changes; if asked to change something, say they need to switch to Plan or Act.",
-  plan: "Mode PLAN: when a change is wanted, first explain what it touches (show_steps), ask with ask_options if an important choice is open, then propose_changes.",
+  plan: "Mode PLAN: when a change is wanted, in the same reply call show_steps (what it touches, module by module) and then propose_changes. Use ask_options instead only when you cannot prepare the change without a real choice between different outcomes.",
   act: "Mode ACT: when a change is wanted and the request is clear, go straight to propose_changes with a one-line explanation. Do not ask extra questions.",
 };
 
@@ -109,24 +252,25 @@ async function instructions(input: AgentInput) {
     `Today is ${new Date().toISOString().slice(0, 10)}. This is the live factory data (JSON). It is the only truth: never invent lots, orders, people or numbers, and say plainly when something is not in the data (engineering changes, recipes, bills of material and access rights are not connected yet).`,
     snapshot,
     `This person's recent approvals: ${JSON.stringify(approvals.data ?? [])}`,
-    "You can never change data yourself. The only way to change anything is propose_changes, which the person must approve.",
+    "You can never change data yourself. The only way to change anything is propose_changes, which the person must approve. The approval card is the confirmation: never ask 'shall I proceed' or offer yes/no options in its place.",
+    "When asked what is low, late, at risk or on hold, list only the rows that match, not everything.",
     MODE_RULE[input.mode],
     input.scope.length ? `The person asked you to focus on: ${input.scope.join(", ")}.` : "",
     input.voice
       ? "This is a spoken conversation. Reply in one or two short, natural sentences with no lists, symbols or codes spelled awkwardly. Do not use the card tools except propose_changes; after proposing, ask out loud whether to go ahead. When the person then says yes or no to a pending approval, call decide_approval with its id and say nothing else."
-      : "Write plain text without markdown: one to three short sentences first, then call card tools for the detail (tables for lists, metrics for headline numbers). Your turn ends after your tool calls, so never promise more text afterwards. Dates read best as weekday plus day, like Tue 8 Dec.",
+      : "Write plain text without markdown. Every reply starts with one to three short sentences that answer the person; then call card tools for the detail (show_table for any list of rows, show_metrics for headline numbers). Cards exist only when you call the tool: never describe a card in words or brackets. Your turn ends after your tool calls, so never promise more text afterwards. Dates read best as weekday plus day, like Tue 8 Dec.",
   ]
     .filter(Boolean)
     .join("\n\n");
 }
 
 const friendly = (error: unknown) => {
-  if (error instanceof GatewayError) {
-    console.error("[copilot] gateway error", error.code, error.httpStatus, error.ids);
-    if (error.code === "payment_required") return "Copilot is out of AI credits for this workspace. Add credits, then try again.";
-    if (error.code === "rate_limited") return "Copilot is getting too many requests right now. Wait a moment and try again.";
-  } else {
-    console.error("[copilot] error", error);
+  console.error("[copilot] reply failed", error instanceof Error ? error.message : error);
+  if (error instanceof ModelError) {
+    if (error.status === 401 || error.status === 403) return "Copilot's Novita AI key was refused. Reconnect Novita AI, then try again.";
+    if (error.status === 402) return "The Novita AI account is out of credit. Top it up, then try again.";
+    if (error.status === 429) return "Copilot is getting too many requests right now. Wait a moment and try again.";
+    if (error.status >= 502 && error.status <= 504) return "Novita AI isn't responding right now. Please try again in a moment.";
   }
   return "Copilot couldn't finish that reply. Please try again.";
 };
@@ -156,33 +300,35 @@ export async function runAgent(input: AgentInput, emit: (event: ChatEvent) => vo
   ];
   const system = await instructions(input);
   const notes: string[] = [];
+  let needsProposal = false;
 
   try {
     // A second pass happens only after a spoken yes/no, so Copilot can say what actually happened.
     for (let pass = 0; pass < 2; pass++) {
-      const stream = await streamResponse({
-        model: "openai/gpt-6-astra",
-        instructions: system,
-        reasoning: { effort: "low" },
-        tools: pass === 0 ? tools : [],
-        input: [
-          ...input.history.map((m) =>
-            m.role === "user"
-              ? { role: "user" as const, content: m.text }
-              : { role: "assistant" as const, content: [{ type: "output_text" as const, text: m.text }] },
-          ),
-          { role: "user" as const, content: input.text },
-          ...notes.map((n) => ({ role: "developer" as const, content: n })),
+      // Pass 0 is the reply. A later pass either finishes a plan that stopped at its checklist,
+      // or says out loud what a spoken yes/no did.
+      const finishing = pass > 0 && needsProposal;
+      const calls = await streamModel(
+        [
+          { role: "system", content: system },
+          ...replay(input.history),
+          { role: "user", content: input.text },
+          ...(finishing ? replay([{ role: "assistant", parts: [...(text.trim() ? [{ kind: "text" as const, text: text.trim() }] : []), ...parts] }]) : []),
+          ...notes.map((n) => ({ role: "system" as const, content: n })),
         ],
-      });
+        pass === 0 ? tools : finishing ? [PROPOSE_TOOL] : [],
+        (delta) => {
+          if (finishing) return;
+          text += delta;
+          emit({ t: "delta", text: delta });
+        },
+        finishing ? "propose_changes" : undefined,
+      );
+      needsProposal = false;
 
       let decided = false;
-      for await (const event of stream) {
-        if (event.type === "response.output_text.delta") {
-          text += event.delta;
-          emit({ t: "delta", text: event.delta });
-        } else if (event.type === "response.output_item.done" && event.item.type === "function_call") {
-          const call = event.item;
+      for (const call of calls) {
+        {
           let args: unknown;
           try {
             args = JSON.parse(call.arguments);
@@ -252,7 +398,11 @@ export async function runAgent(input: AgentInput, emit: (event: ChatEvent) => vo
           }
         }
       }
-      if (!decided) break;
+      // Smaller models often stop after the checklist; in Plan mode the approval card must follow it.
+      const kinds = new Set(parts.map((p) => p.kind));
+      needsProposal = pass === 0 && !input.voice && input.mode === "plan" && kinds.has("steps") && !kinds.has("approval") && !kinds.has("options");
+      if (needsProposal) notes.push("You showed the checklist. Now prepare that change for approval with propose_changes.");
+      if (!decided && !needsProposal) break;
     }
   } catch (error) {
     const message = friendly(error);
