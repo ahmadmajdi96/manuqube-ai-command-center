@@ -38,8 +38,25 @@ const must = <T>(res: { data: T; error: { message: string } | null }): NonNullab
   return res.data;
 };
 
+/**
+ * Factory tables have no direct-read access for signed-in people: every read goes through this
+ * file with the admin client, after the caller's sign-in was checked by the route or server function.
+ */
+const db = supabaseAdmin;
+
+/** The short factory status shown beside the chat and on the approvals screen. */
+export async function factoryPulse() {
+  const [lines, lots, orders, events] = await Promise.all([
+    db.from("factory_lines").select("name,status,note").order("name"),
+    db.from("factory_lots").select("code,status").eq("status", "on_hold"),
+    db.from("factory_customer_orders").select("code,status").in("status", ["at_risk", "late"]),
+    db.from("factory_events").select("id,module,summary,created_at").order("created_at", { ascending: false }).limit(30),
+  ]);
+  return { lines: must(lines), holds: must(lots), risks: must(orders), events: must(events) };
+}
+
 /** Everything Copilot knows about the factory right now, as compact text for its instructions. */
-export async function factorySnapshot(db: Db): Promise<string> {
+export async function factorySnapshot(): Promise<string> {
   const [lines, lots, workOrders, materials, orders, replenishments] = await Promise.all([
     db.from("factory_lines").select("name,status,note").order("name"),
     db.from("factory_lots").select("code,material,quantity,supplier,status,note").order("code"),
@@ -59,7 +76,7 @@ export async function factorySnapshot(db: Db): Promise<string> {
 }
 
 /** Returns a reason when an action points at something that does not exist. */
-export async function checkActions(db: Db, actions: FactoryAction[]): Promise<string | null> {
+export async function checkActions(actions: FactoryAction[]): Promise<string | null> {
   const exists = async (kind: "lot" | "work order" | "material" | "customer order" | "line", id: string) => {
     const found =
       kind === "lot"
@@ -93,7 +110,6 @@ export async function checkActions(db: Db, actions: FactoryAction[]): Promise<st
 type Event = { module: string; summary: string };
 
 async function applyOne(a: FactoryAction, userId: string): Promise<Event[]> {
-  const db = supabaseAdmin;
   switch (a.type) {
     case "hold_lot": {
       must(await db.from("factory_lots").update({ status: "on_hold", ...(a.note ? { note: a.note } : {}) }).eq("code", a.target).select("code"));

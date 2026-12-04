@@ -33,7 +33,8 @@ use the editor.
 
 - Copilot's replies come from one server agent (`src/lib/mq/agent.server.ts`) streamed through `/api/chat`; chat and voice both call it. Why: one brain keeps both surfaces consistent.
 - Copilot's text model is called on Novita AI through the linked `udc_novita_ai` connection (connector gateway, chat-completions format) in `streamModel`; speech and transcription stay on the Lovable AI Gateway. Why: the user asked for Novita with their own key and a low-cost model.
-- Factory tables are read-only to signed-in users; rows change only in `decideApproval` (`src/lib/mq/factory.server.ts`) after the owner of a pending approval approves it. Why: the user wants a human decision before any change.
+- Factory tables have no browser access (no policies or grants for signed-in users); read them only in `factory.server.ts` with the admin client behind an auth check (`getPulseFn`, `/api/chat`). Why: security scan flagged open read rules.
+- Factory rows change only in `decideApproval` (`src/lib/mq/factory.server.ts`) after the owner of a pending approval approves it. Why: the user wants a human decision before any change.
 - Factory data is sample rows seeded by migration until a real ManuQube API exists; add new change types to `actionSchema` rather than writing to tables elsewhere. Why: one swap point for the real system.
 - Sign-up is closed in auth settings and the entrance (`/`) only signs in; signed-in pages live under `src/routes/_authenticated/` using `AppShell`. Why: access is invite-only.
 - Raw `/api` routes authenticate with `authenticateRequest` (`request-auth.server.ts`) and are called through `authedFetch`. Why: streaming and audio need raw responses, which server functions cannot return.

@@ -244,7 +244,7 @@ const MODE_RULE: Record<Mode, string> = {
 
 async function instructions(input: AgentInput) {
   const [snapshot, approvals] = await Promise.all([
-    factorySnapshot(input.db),
+    factorySnapshot(),
     input.db.from("approvals").select("id,title,status,result,conversation_id").order("created_at", { ascending: false }).limit(8),
   ]);
   return [
@@ -359,7 +359,7 @@ export async function runAgent(input: AgentInput, emit: (event: ChatEvent) => vo
               })
               .safeParse(args);
             const actions = a.success ? z.array(actionSchema).safeParse(a.data.actions) : null;
-            const problem = !a.success || !actions?.success ? "I couldn't prepare that change correctly." : await checkActions(input.db, actions.data);
+            const problem = !a.success || !actions?.success ? "I couldn't prepare that change correctly." : await checkActions(actions.data);
             if (problem || !a.success || !actions?.success) {
               say(problem ?? "I couldn't prepare that change correctly.");
               continue;

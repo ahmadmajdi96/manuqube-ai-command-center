@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { supabase } from "@/integrations/supabase/client";
 
+import { getPulseFn } from "./approvals.functions";
 import type { ModuleCode } from "./modules";
 
 // Browser reads as the signed-in person; row-level security decides what comes back.
@@ -48,15 +49,8 @@ export const promptsQuery = queryOptions({
     rows(await supabase.from("saved_prompts").select("id,kind,name,hint,instruction,module,last_run_at").order("created_at")) as SavedPrompt[],
 });
 
+// Factory data is not readable straight from the browser; the server checks the sign-in and returns it.
 export const pulseQuery = queryOptions({
   queryKey: ["pulse"],
-  queryFn: async () => {
-    const [lines, lots, orders, events] = await Promise.all([
-      supabase.from("factory_lines").select("name,status,note").order("name"),
-      supabase.from("factory_lots").select("code,status").eq("status", "on_hold"),
-      supabase.from("factory_customer_orders").select("code,status").in("status", ["at_risk", "late"]),
-      supabase.from("factory_events").select("id,module,summary,created_at").order("created_at", { ascending: false }).limit(30),
-    ]);
-    return { lines: rows(lines), holds: rows(lots), risks: rows(orders), events: rows(events) };
-  },
+  queryFn: () => getPulseFn(),
 });

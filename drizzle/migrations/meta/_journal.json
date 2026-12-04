@@ -8,6 +8,13 @@
       "when": 1796373766244,
       "tag": "0000_copilot_core",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796375693000,
+      "tag": "0001_lock_factory_tables",
+      "breakpoints": true
     }
   ]
 }
