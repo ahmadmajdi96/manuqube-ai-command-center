@@ -200,7 +200,7 @@ function VoiceMode() {
       </header>
 
       <div className="relative mx-auto grid w-full max-w-6xl flex-1 gap-8 px-4 pb-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <section className="flex flex-col items-center justify-center text-center">
+        <section className="flex min-w-0 flex-col items-center justify-center text-center">
           <button
             type="button"
             onClick={started && !finished ? () => setPaused((p) => !p) : start}
@@ -224,7 +224,7 @@ function VoiceMode() {
           </div>
           {voiceNote && <p className="mt-1 max-w-md text-xs text-muted-foreground">{voiceNote}</p>}
 
-          <div className="mt-4 flex min-h-28 max-w-xl flex-col items-center justify-start">
+          <div className="mt-4 flex min-h-28 w-full max-w-xl flex-col items-center justify-start">
             {!started ? (
               <>
                 <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
@@ -258,7 +258,7 @@ function VoiceMode() {
             ) : null}
           </div>
 
-          <div className="mt-6 flex items-center gap-3">
+          <div className="mt-6 flex max-w-full flex-wrap items-center justify-center gap-3">
             <Button
               type="button"
               variant="outline"
