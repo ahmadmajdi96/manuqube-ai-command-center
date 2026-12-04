@@ -1,10 +1,14 @@
 import { Check, ChevronDown, CircleDashed, Loader2, ShieldCheck, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { ModuleChip, modStyle } from "@/components/mq/module-chip";
 import { Button } from "@/components/ui/button";
-import type { Part, Step } from "@/lib/mq/demo";
+import { decideApprovalFn } from "@/lib/mq/approvals.functions";
+import { approvalsQuery } from "@/lib/mq/queries";
+import type { Part, Step } from "@/lib/mq/types";
 import { cn } from "@/lib/utils";
 
 function StepsCard({ title, steps }: { title: string; steps: Step[] }) {
@@ -81,49 +85,63 @@ function StepsCard({ title, steps }: { title: string; steps: Step[] }) {
   );
 }
 
-function ApprovalCard({ part }: { part: Extract<Part, { kind: "approval" }> }) {
-  const [state, setState] = useState<"pending" | "approved" | "declined">("pending");
+export function ApprovalCard({ part }: { part: Extract<Part, { kind: "approval" }> }) {
+  const queryClient = useQueryClient();
+  const approvals = useQuery(approvalsQuery);
+  const decide = useServerFn(decideApprovalFn);
+  const row = approvals.data?.find((a) => a.id === part.id);
+  const mutation = useMutation({
+    mutationFn: (approve: boolean) => decide({ data: { id: part.id, approve } }),
+    onSuccess: async (outcome) => {
+      if (outcome.status === "approved") toast.success("Approved and carried out");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["approvals"] }),
+        queryClient.invalidateQueries({ queryKey: ["pulse"] }),
+      ]);
+    },
+    onError: () => toast.error("That couldn't be saved. Please try again."),
+  });
+  const known = row !== undefined;
+  // A card that just arrived is newer than the cached list: refresh once before judging it.
+  useEffect(() => {
+    if (!known) void queryClient.invalidateQueries({ queryKey: ["approvals"] });
+  }, [known, queryClient]);
+  const gone = !known && approvals.isSuccess && !approvals.isFetching;
+  const status = row?.status ?? (gone ? "declined" : "pending");
 
   return (
     <div className="rounded-xl border border-primary/40 bg-primary/8 p-4">
       <div className="flex items-start gap-3">
         <ShieldCheck className="mt-0.5 size-5 shrink-0 text-brand-ink" />
         <div className="min-w-0 flex-1">
-          <p className="label-mono text-brand-ink">Needs your approval</p>
+          <p className="label-mono text-brand-ink">{status === "pending" ? "Needs your approval" : "Decision recorded"}</p>
           <p className="mt-1 font-medium">{part.title}</p>
           <p className="mt-1 text-sm text-muted-foreground">{part.summary}</p>
         </div>
       </div>
-      <dl className="mt-4 grid gap-2 sm:grid-cols-3">
-        {part.facts.map((fact) => (
-          <div key={fact.label} className="rounded-lg border bg-card px-3 py-2">
-            <dt className="label-mono text-muted-foreground">{fact.label}</dt>
-            <dd className="mt-0.5 text-sm font-medium">{fact.value}</dd>
-          </div>
-        ))}
-      </dl>
-      {state === "pending" ? (
+      {part.facts.length > 0 && (
+        <dl className="mt-4 grid gap-2 sm:grid-cols-3">
+          {part.facts.map((fact) => (
+            <div key={fact.label} className="rounded-lg border bg-card px-3 py-2">
+              <dt className="label-mono text-muted-foreground">{fact.label}</dt>
+              <dd className="mt-0.5 text-sm font-medium">{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {status === "pending" ? (
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button
-            type="button"
-            onClick={() => {
-              setState("approved");
-              toast.success("Approved (preview only — nothing was changed)");
-            }}
-          >
-            <Check /> Approve and run
+          <Button type="button" disabled={!known || mutation.isPending} onClick={() => mutation.mutate(true)}>
+            {mutation.isPending && mutation.variables ? <Loader2 className="animate-spin" /> : <Check />} Approve and run
           </Button>
-          <Button type="button" variant="outline" onClick={() => toast("Editing a plan is part of the vision, not built yet")}>
-            Edit the plan
-          </Button>
-          <Button type="button" variant="ghost" onClick={() => setState("declined")}>
+          <Button type="button" variant="ghost" disabled={!known || mutation.isPending} onClick={() => mutation.mutate(false)}>
             <X /> Decline
           </Button>
         </div>
       ) : (
-        <p role="status" className={cn("mt-4 flex items-center gap-2 text-sm font-medium", state === "approved" ? "text-success" : "text-muted-foreground")}>
-          {state === "approved" ? <Check className="size-4" /> : <X className="size-4" />}
-          {state === "approved" ? "Approved by you · recorded in the audit trail" : "Declined · nothing was changed"}
+        <p role="status" className={cn("mt-4 flex items-start gap-2 text-sm font-medium", status === "approved" ? "text-success" : "text-muted-foreground")}>
+          {status === "approved" ? <Check className="mt-0.5 size-4 shrink-0" /> : <X className="mt-0.5 size-4 shrink-0" />}
+          <span>{status === "approved" ? `Approved. ${row?.result ?? ""}` : known ? "Declined. Nothing was changed." : "This request is no longer available."}</span>
         </p>
       )}
     </div>
@@ -164,7 +182,7 @@ function OptionsCard({ part, onPick }: { part: Extract<Part, { kind: "options" }
 export function MessagePart({ part, onPick }: { part: Part; onPick: (option: string) => void }) {
   switch (part.kind) {
     case "text":
-      return <p className="text-[15px] leading-relaxed">{part.text}</p>;
+      return <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{part.text}</p>;
     case "steps":
       return <StepsCard title={part.title} steps={part.steps} />;
     case "approval":

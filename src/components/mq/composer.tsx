@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowUp, AudioLines, Boxes, Paperclip, Slash } from "lucide-react";
+import { ArrowUp, AudioLines, Boxes, Slash } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { toast } from "sonner";
 
 import { ModuleChip, modStyle } from "@/components/mq/module-chip";
 import { Button } from "@/components/ui/button";
@@ -13,14 +12,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { SLASH_COMMANDS, type Mode } from "@/lib/mq/demo";
+import { SLASH_COMMANDS, type SlashCommand } from "@/lib/mq/commands";
+import type { Mode } from "@/lib/mq/types";
 import { MODULES, type ModuleCode } from "@/lib/mq/modules";
 import { cn } from "@/lib/utils";
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
   { id: "ask", label: "Ask", hint: "Answers only. Changes nothing." },
   { id: "plan", label: "Plan", hint: "Proposes steps and waits for approval." },
-  { id: "act", label: "Act", hint: "Carries out routine work, asks before anything risky." },
+  { id: "act", label: "Act", hint: "Goes straight to a ready-to-approve change." },
 ];
 
 type Props = {
@@ -32,9 +32,11 @@ type Props = {
   onMode: (mode: Mode) => void;
   scope: ModuleCode[];
   onToggleScope: (code: ModuleCode) => void;
+  /** The person's own commands from the Command library. */
+  extraCommands?: SlashCommand[];
 };
 
-export function Composer({ value, onChange, onSend, busy, mode, onMode, scope, onToggleScope }: Props) {
+export function Composer({ value, onChange, onSend, busy, mode, onMode, scope, onToggleScope, extraCommands = [] }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [index, setIndex] = useState(0);
 
@@ -42,7 +44,7 @@ export function Composer({ value, onChange, onSend, busy, mode, onMode, scope, o
   const atMatch = /(^|\s)@(\w*)$/.exec(value);
   const atQuery = atMatch ? (atMatch[2] ?? "").toLowerCase() : null;
 
-  const commands = slashQuery === null ? [] : SLASH_COMMANDS.filter((c) => c.name.startsWith(slashQuery));
+  const commands = slashQuery === null ? [] : [...SLASH_COMMANDS, ...extraCommands].filter((c) => c.name.toLowerCase().startsWith(slashQuery));
   const mentions =
     atQuery === null
       ? []
@@ -180,9 +182,6 @@ export function Composer({ value, onChange, onSend, busy, mode, onMode, scope, o
           className="block max-h-[180px] w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-relaxed outline-hidden placeholder:text-muted-foreground"
         />
         <div className="flex items-center gap-1.5 px-2.5 pb-2.5">
-          <Button type="button" variant="ghost" size="icon" aria-label="Attach a file" onClick={() => toast("Attaching drawings and reports is part of the vision, not built yet")}>
-            <Paperclip />
-          </Button>
           <Button type="button" variant="ghost" size="icon" aria-label="Show commands" onClick={() => { onChange("/"); ref.current?.focus(); }}>
             <Slash />
           </Button>

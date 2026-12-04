@@ -31,8 +31,12 @@ use the editor.
 
 ## Project rules
 
-- The app is a front-end-only prototype: assistant replies and the voice conversation are scripted in `src/lib/mq/demo.ts` and `src/routes/voice.tsx`. Why: the user wants to explore the vision before any backend exists; swap these for real calls later instead of adding parallel logic.
+- Copilot's replies come from one server agent (`src/lib/mq/agent.server.ts`) streamed through `/api/chat`; chat and voice both call it. Why: one brain keeps both surfaces consistent.
+- Factory tables are read-only to signed-in users; rows change only in `decideApproval` (`src/lib/mq/factory.server.ts`) after the owner of a pending approval approves it. Why: the user wants a human decision before any change.
+- Factory data is sample rows seeded by migration until a real ManuQube API exists; add new change types to `actionSchema` rather than writing to tables elsewhere. Why: one swap point for the real system.
+- Sign-up is closed in auth settings and the entrance (`/`) only signs in; signed-in pages live under `src/routes/_authenticated/` using `AppShell`. Why: access is invite-only.
+- Raw `/api` routes authenticate with `authenticateRequest` (`request-auth.server.ts`) and are called through `authedFetch`. Why: streaming and audio need raw responses, which server functions cannot return.
 - Module identity (code, name, role, color) comes only from `src/lib/mq/modules.ts`, colored through the `--mod` CSS variable (`modStyle`) and the `bg-mod`/`border-mod` utilities. Why: one source keeps the nine module colors consistent in both themes.
 - The assistant's display name lives in `src/components/mq/brand.tsx`; use `BrandMark` (the uploaded logo) as its avatar, never a generic icon. Why: the user chose the name and logo.
 - Dark is the default theme, set on `<html>` in `__root.tsx`; the saved choice is `localStorage["mq-theme"]`. Why: matches manuqube.com and avoids a flash on load.
-- Prototype voice replies play pre-generated recordings through HTMLAudioElement, using project asset pointers; never fall back to device speech synthesis. Why: consistent natural speech without adding a runtime backend.
+- Voice mode is microphone → `/api/voice/transcribe` → the chat agent (voice flag) → `/api/voice/speak` with the Eddie ElevenLabs voice; never fall back to device speech synthesis. Why: the user rejected robotic device voices.

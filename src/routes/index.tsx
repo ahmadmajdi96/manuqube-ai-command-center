@@ -1,13 +1,12 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, AudioLines, Check, KeyRound, MessageSquareText, ShieldCheck } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { AudioLines, Check, MessageSquareText, ShieldCheck } from "lucide-react";
+import { useEffect } from "react";
 
 import { BrandLockup, BrandMark } from "@/components/mq/brand";
 import { ModuleChip, modStyle } from "@/components/mq/module-chip";
 import { ThemeToggle } from "@/components/mq/theme-toggle";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { SignInPanel } from "@/components/mq/sign-in-panel";
+import { supabase } from "@/integrations/supabase/client";
 import { MODULES } from "@/lib/mq/modules";
 
 export const Route = createFileRoute("/")({
@@ -21,6 +20,12 @@ export const Route = createFileRoute("/")({
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
+  // Runs again after a sign-in elsewhere on the page (Google or Lovable) and moves on to the workspace.
+  beforeLoad: async () => {
+    if (typeof window === "undefined") return;
+    const { data } = await supabase.auth.getSession();
+    if (data.session) throw redirect({ to: "/app", search: {} });
+  },
   component: Entrance,
 });
 
@@ -32,21 +37,12 @@ const PROMISES = [
 
 function Entrance() {
   const navigate = useNavigate();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-
-  const enter = (who: string) => {
-    try {
-      localStorage.setItem("mq-user", who);
-    } catch {
-      // The workspace falls back to a generic greeting.
-    }
-    void navigate({ to: "/app" });
-  };
-  const onSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    enter(email);
-  };
+  // Someone who is already signed in goes straight to their workspace.
+  useEffect(() => {
+    void supabase.auth.getSession().then(({ data }) => {
+      if (data.session) void navigate({ to: "/app", search: {}, replace: true });
+    });
+  }, [navigate]);
 
   return (
     <main className="relative grid min-h-dvh overflow-hidden lg:grid-cols-[1.15fr_minmax(420px,0.85fr)]">
@@ -116,42 +112,7 @@ function Entrance() {
       {/* Sign-in side */}
       <section className="relative flex items-center justify-center border-t bg-surface-inset/70 px-6 py-12 backdrop-blur-sm lg:border-t-0 lg:border-l">
         <ThemeToggle className="absolute top-6 right-6 hidden lg:inline-flex" />
-        <div className="w-full max-w-sm">
-          <BrandMark className="h-12" />
-          <h2 className="mt-6 text-2xl font-semibold tracking-tight">Enter your workspace</h2>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            This is a preview — any email and password will let you in.
-          </p>
-
-          <form onSubmit={onSubmit} className="mt-7 space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="email">Work email</Label>
-              <Input id="email" type="email" autoComplete="email" placeholder="you@yourfactory.com" value={email} onChange={(e) => setEmail(e.target.value)} className="h-11 bg-card" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" autoComplete="current-password" placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} className="h-11 bg-card" />
-            </div>
-            <Button type="submit" className="h-11 w-full text-[15px] shadow-brand">
-              Enter workspace <ArrowRight />
-            </Button>
-          </form>
-
-          <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
-            <span className="h-px flex-1 bg-border" /> or <span className="h-px flex-1 bg-border" />
-          </div>
-
-          <div className="space-y-2.5">
-            <Button type="button" variant="outline" className="h-11 w-full bg-card" onClick={() => enter(email)}>
-              <KeyRound /> Continue with company sign-on
-            </Button>
-            <Button type="button" variant="ghost" className="h-11 w-full" onClick={() => enter("")}>
-              Look around as a guest
-            </Button>
-          </div>
-
-          <p className="label-mono mt-10 text-muted-foreground">Every action signed · every approval recorded</p>
-        </div>
+        <SignInPanel />
       </section>
     </main>
   );
